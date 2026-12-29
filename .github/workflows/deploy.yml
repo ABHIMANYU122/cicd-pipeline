@@ -1,1 +1,43 @@
+# Save as .github/workflows/deploy.yml
+name: Deploy
 
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      image:
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      APP: ${{ vars.APP_NAME }}
+      NS: ${{ vars.K8S_NAMESPACE }}
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - name: Configure cluster access
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 ~/.kube
+          (umask 077; printf '%s' "$KUBE_CONFIG" > ~/.kube/config)
+
+      - name: Update deployment
+        id: update
+        run: kubectl -n "$NS" set image "deployment/$APP" "$APP=$IMAGE"
+
+      - name: Wait for rollout
+        run: kubectl -n "$NS" rollout status "deployment/$APP" --timeout=5m
+
+      - name: Roll back on failure
+        if: failure() && steps.update.outcome == 'success'
+        run: kubectl -n "$NS" rollout undo "deployment/$APP"
